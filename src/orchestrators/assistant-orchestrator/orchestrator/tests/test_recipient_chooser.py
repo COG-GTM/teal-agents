@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 import pytest
 
 from agents import AgentCatalog, RecipientChooserAgent
@@ -62,6 +65,35 @@ async def test_choose_recipient_error(
     with pytest.raises(Exception) as excinfo:
         await rec_chooser.choose_recipient(message=message, conv=conversation)
     assert str(excinfo.value) == "Unable to determine recipient"
+
+
+async def test_choose_recipient_does_not_block_event_loop(
+    recipient_chooser_agent_fixture, choose_recipient_fixture, mocker
+):
+    mock_response = mocker.Mock()
+    mock_response.json.return_value = {
+        "output_raw": '{"agent_name": "TestAgent:0.1", "confidence": "High", "is_followup": false}'
+    }
+
+    def slow_post(*args, **kwargs):
+        time.sleep(0.2)
+        return mock_response
+
+    mocker.patch("requests.post", side_effect=slow_post)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    ticker_task = asyncio.create_task(ticker())
+    message, conversation = choose_recipient_fixture
+    rec_chooser = RecipientChooser(recipient_chooser_agent_fixture)
+    await rec_chooser.choose_recipient(message=message, conv=conversation)
+    ticker_task.cancel()
+    assert ticks >= 5
 
 
 def test_clean_output_errors():
