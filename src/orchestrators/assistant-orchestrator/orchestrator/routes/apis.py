@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import nullcontext
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -118,7 +119,7 @@ async def add_conversation_message_by_id(
             if jt.telemetry_enabled()
             else nullcontext()
         ):
-            response = agent.invoke_api(conv, authorization)
+            response = await asyncio.to_thread(agent.invoke_api, conv, authorization)
             try:
                 # Set the agent response from raw output
                 agent_response = response.get("output_raw", "No output available.")

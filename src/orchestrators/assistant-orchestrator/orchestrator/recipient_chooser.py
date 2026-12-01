@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import requests
@@ -76,11 +77,13 @@ class RecipientChooser:
             "taAgwKey": self.agent.api_key,
         }
         inject(headers)
-        response = requests.post(
+        http_response = await asyncio.to_thread(
+            requests.post,
             self.agent.endpoint,
             headers=headers,
             data=body_json,
-        ).json()
+        )
+        response = http_response.json()
         if response:
             response_payload = ResponsePayload(**response)
             clean_json = RecipientChooser._clean_output(response_payload.output_raw)
