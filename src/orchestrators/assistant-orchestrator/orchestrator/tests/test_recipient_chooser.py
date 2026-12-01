@@ -1,3 +1,6 @@
+import asyncio
+import threading
+
 import pytest
 
 from agents import AgentCatalog, RecipientChooserAgent
@@ -62,6 +65,32 @@ async def test_choose_recipient_error(
     with pytest.raises(Exception) as excinfo:
         await rec_chooser.choose_recipient(message=message, conv=conversation)
     assert str(excinfo.value) == "Unable to determine recipient"
+
+
+async def test_choose_recipient_does_not_block_event_loop(
+    recipient_chooser_agent_fixture, choose_recipient_fixture, mocker
+):
+    loop_ran = threading.Event()
+    loop_ran_during_post = []
+    mock_response = mocker.Mock()
+    mock_response.json.return_value = {
+        "output_raw": '{"agent_name": "TestAgent:0.1", "confidence": "High", "is_followup": false}'
+    }
+
+    def slow_post(*args, **kwargs):
+        loop_ran_during_post.append(loop_ran.wait(timeout=2))
+        return mock_response
+
+    async def mark_loop_running():
+        loop_ran.set()
+
+    mocker.patch("requests.post", side_effect=slow_post)
+    marker = asyncio.create_task(mark_loop_running())
+    message, conversation = choose_recipient_fixture
+    rec_chooser = RecipientChooser(recipient_chooser_agent_fixture)
+    await rec_chooser.choose_recipient(message=message, conv=conversation)
+    await marker
+    assert loop_ran_during_post == [True]
 
 
 def test_clean_output_errors():
