@@ -1,4 +1,6 @@
+import asyncio
 import sys
+import threading
 from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -20,6 +22,9 @@ sys.modules["deps"] = mock_deps_module
 # Import app and routes: needs to be imported after mock dependencies
 # ruff: noqa: E402
 from jose import app as fastapi_app
+
+# ruff: noqa: E402
+from model.requests import ConversationMessageRequest
 
 # ruff: noqa: E402
 from routes import apis
@@ -222,6 +227,49 @@ def test_add_conversation_message_by_id_endpoint(client: TestClient):
         mock_conversation_object, expected_agent_response, "test_agent"
     )
     mock_conv_manager_instance.get_last_response.assert_called_once_with(mock_conversation_object)
+
+
+async def test_add_conversation_message_runs_agent_call_off_event_loop():
+    loop_ran = threading.Event()
+    agent = MagicMock()
+    agent.name = "test_agent"
+
+    def blocking_invoke_api(conv, authorization):
+        return {"output_raw": "ok" if loop_ran.wait(timeout=2) else "event loop blocked"}
+
+    agent.invoke_api.side_effect = blocking_invoke_api
+    catalog = MagicMock()
+    catalog.agents = {"test_agent": agent}
+    rec_chooser = MagicMock()
+    rec_chooser.choose_recipient = AsyncMock(return_value=mock_selected_agent)
+    conv_manager = MagicMock()
+    conv_manager.get_conversation = AsyncMock(return_value=mock_conversation_object)
+    conv_manager.add_user_message = AsyncMock()
+    conv_manager.add_agent_message = AsyncMock()
+    conv_manager.get_last_response = AsyncMock(return_value=[])
+
+    async def mark_loop_running():
+        loop_ran.set()
+
+    with (
+        patch.object(apis, "get_telemetry", return_value=mock_telemetry_instance),
+        patch.object(apis, "conv_manager", new=conv_manager),
+        patch.object(apis, "cache_user_context", new=None),
+        patch.object(apis, "rec_chooser", new=rec_chooser),
+        patch.object(apis, "agent_catalog", new=catalog),
+    ):
+        marker = asyncio.create_task(mark_loop_running())
+        await apis.add_conversation_message_by_id(
+            user_id="u",
+            conversation_id="c",
+            request=ConversationMessageRequest(message="hi"),
+            authorization="Bearer dummy_token",
+        )
+        await marker
+
+    conv_manager.add_agent_message.assert_called_once_with(
+        mock_conversation_object, "ok", "test_agent"
+    )
 
 
 def test_get_conversation_by_id_endpoint(client: TestClient):
